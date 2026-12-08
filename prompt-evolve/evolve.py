@@ -244,10 +244,9 @@ def lint(text: str) -> tuple[list[str], list[str]]:
     elif size_kb > MAX_PROMPT_KB:
         warnings.append(f"提示词 {size_kb:.1f}KB 超过 {MAX_PROMPT_KB}KB，注意力会稀释，建议蒸馏")
 
-    # 必备小节（兼容简体/繁体写法）
-    for variants in (("行動原則", "行动原则"), ("戰鬥打法", "战斗打法")):
-        if not any(v in body for v in variants):
-            errors.append(f"缺少小节：{' / '.join(variants)}")
+    # 必备小节（上游约定：游戏段必须说明"当前游戏的基础按键"）
+    if "当前游戏的基础按键介绍" not in body:
+        errors.append("缺少小节：当前游戏的基础按键介绍")
 
     # 同一个键的相反指令（只在游戏段查）
     # 收紧判定：否定词必须紧邻该键（"不要按 M"），否则"不許空著不動…Space"会误报；
