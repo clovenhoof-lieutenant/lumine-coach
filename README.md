@@ -84,6 +84,9 @@ LM client ──JSONL──▶ digest ──▶ 大模型诊断 ──▶ patch.
 # 1) 分析一局日志（统计 + 思考链 + 卡住判定）
 python evolve.py digest --log ..\client\execution_data\run1.jsonl
 
+#    对比多局，看改动有没有效果
+python evolve.py trend --dir ..\client\execution_data --count 5
+
 # 给 supervisor 用：卡住时返回退出码 2
 python evolve.py digest --log xxx.jsonl --stuck-exit --out digest.md
 
@@ -117,25 +120,52 @@ Lumine2 的提示词 = **契约头（训练格式）+ 游戏段（人写的内�
 - **errors**（阻塞）：缺分界线、缺必备小节、体积超过上限 1.5 倍
 - **warnings**（提示）：体积偏大、同一个键同时出现"必须按"和"不要按"（需人工确认，默认不阻塞，`--strict` 才阻塞）
 
-### 卡住判定
+### 卡住判定（三个信号，任一命中即告警）
 
-最长连续"没有任何按键"的步数 ≥ 45 就判定卡住（实测：模型曾在一个弹窗提示上耗了 **340 步**反复点同一处）。
+| 信号 | 阈值 | 抓什么 |
+|---|---|---|
+| 连续无按键 | ≥ 45 步 | 站着不动、发呆 |
+| **连续重复动作** | ≥ 20 步 | 撞墙、反复点同一个按钮（动作签名粗粒度：方向桶 + 按键集合） |
+| **死亡循环** | 300 步内死 ≥3 次 | 打不过同一个怪还反复回去送死 |
 
-可以配一个 supervisor 循环：
+实测命中示例：
 
 ```
-while true:
-    run client
-    if digest --stuck-exit 返回 2:
-        改提示词（propose + apply）
-    重启 client
+run3: 连续 48 步动作重复        ← 反复点同一个提示框
+run6: 连续 91 步动作重复 + 300 步内死亡 ≥3 次   ← 反复送死
+```
+
+### 验证改动是否有效
+
+```powershell
+python evolve.py trend --dir ..\client\execution_data --count 5
+```
+
+输出多局指标表 + 最旧→最新的变化。实测一次真实的改进过程：
+
+```
+无按键比例: 92% → 51%（-41%）      ← 提示词改对了
+喝药次数:   0 次 → 5 次            ← "左红球=血量"那条生效
+最长重复:   8 → 91 步              ← 但也暴露了新问题（卡循环）
+结论: 有改善
+```
+
+### 自动监督循环
+
+```powershell
+# 跑一局 -> 判定 -> 卡住就改提示词 -> 重启
+& .\client\.venv\Scripts\python.exe run.py --game my_game_cn --max-steps 300 --execution-data-path $log
+py -3 evolve.py digest --log $log --stuck-exit      # 返回 2 = 卡住
+if ($LASTEXITCODE -eq 2) {
+    # 让大模型读 digest 给出改动，再 apply，然后重启客户端
+}
 ```
 
 ---
 
 ## 接到 DSH 使用（可选）
 
-工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 4 个原生工具。
+工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 5 个原生工具。
 
 ### 安装
 
@@ -154,7 +184,8 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1   # 把 mcp_server.py 的�
 | 工具 | 作用 |
 |---|---|
 | `lm_list_logs` | 列出目录下最近的 `*.jsonl` 日志 |
-| `lm_digest` | 分析一局：统计、空动作比例、卡住判定、**模型的思考链** |
+| `lm_digest` | 分析一局：统计、空动作比例、重复动作、死亡循环、**模型的思考链** |
+| `lm_trend` | 对比多局：指标表 + 最旧→最新变化，**验证提示词改动是否有效** |
 | `lm_lint` | 体检提示词（体积、必备小节、同键矛盾） |
 | `lm_apply` | 安全写入改动（默认 `dry_run: true`，写盘自动备份） |
 

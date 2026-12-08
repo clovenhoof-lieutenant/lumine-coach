@@ -7,7 +7,8 @@ Connects a local MCP server that exposes four tools for working with Lumine2 gam
 | Tool | What it does |
 |---|---|
 | `lm_list_logs` | List recent `*.jsonl` run logs in a directory, newest first |
-| `lm_digest` | Summarise one run: step counts, idle ratio, potion/click counts, longest no-key streak (stuck detection), and the model's own `thought` chain |
+| `lm_digest` | Summarise one run: step counts, idle ratio, repeated-action streak, death loop, potion/click counts, and the model's own `thought` chain |
+| `lm_trend` | Compare several runs side by side and show the change from oldest to newest, to check whether a prompt edit actually helped |
 | `lm_lint` | Check a prompt: contract/game split, size, required section, contradictory rules for the same key |
 | `lm_apply` | Apply `additions` / `edits` to the game section only — `dry_run: true` by default, automatic timestamped backup when writing |
 

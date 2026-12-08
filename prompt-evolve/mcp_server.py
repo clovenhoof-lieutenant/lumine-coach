@@ -28,6 +28,7 @@ from evolve import (  # noqa: E402
     lint,
     load_jsonl,
     split_boundary,
+    trend,
 )
 
 SERVER_INFO = {"name": "lumine2-prompt", "version": "1.0.0"}
@@ -47,8 +48,25 @@ def tool_digest(args: dict) -> tuple[str, bool]:
         return f"日志为空或无法解析: {log_path}", True
     d = digest(records)
     text = format_digest(d, int(args.get("max_thoughts", 20)))
-    text += f"\n\n## 卡住判定\n- {'卡住（建议立即介入）' if d['stuck'] else '正常'}"
+    if d["stuck"]:
+        text += "\n\n## 卡住判定\n- **卡住，建议立即介入**：" + "；".join(d["stuck_reasons"])
+    else:
+        text += "\n\n## 卡住判定\n- 正常"
     return text, False
+
+
+def tool_trend(args: dict) -> tuple[str, bool]:
+    paths = [Path(p) for p in (args.get("log_paths") or [])]
+    if not paths and args.get("dir_path"):
+        root = Path(args["dir_path"])
+        if not root.is_dir():
+            return f"目录不存在: {args['dir_path']}", True
+        found = sorted(root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+        found = [p for p in found if not p.name.endswith(".server.jsonl")]
+        paths = found[-int(args.get("count", 5)):]
+    if not paths:
+        return "需要 log_paths，或提供 dir_path 让我自动扫描", True
+    return trend(paths), False
 
 
 def tool_lint(args: dict) -> tuple[str, bool]:
@@ -156,6 +174,26 @@ TOOLS = {
                 "max_thoughts": {"type": "integer", "description": "最多返回多少条思考，默认 20"},
             },
             "required": ["log_path"],
+        },
+    },
+    "lm_trend": {
+        "fn": tool_trend,
+        "description": (
+            "对比多局日志，输出指标表（步数 / 无按键% / 点击 / 喝药 / 最长无按键 / "
+            "最长重复动作 / 死亡 / 卡住 / 延迟），并给出最旧到最新的变化和结论。"
+            "用来验证改完提示词到底有没有变好。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir_path": {"type": "string", "description": "日志目录（自动取最近 count 局）"},
+                "log_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "直接指定日志文件，按时间顺序（最旧在前）",
+                },
+                "count": {"type": "integer", "description": "从 dir_path 取最近几局，默认 5"},
+            },
         },
     },
     "lm_lint": {
