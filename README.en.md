@@ -2,53 +2,58 @@
 
 **English** | [简体中文](README.md)
 
-A 9B game agent on Windows runs into three things: **it won't install, you can't tell whether the environment is ready, and it doesn't remember what it got wrong.**
+Lumine2 is a serious attempt on the road to AGI. It calls no API and wraps no workflow — a 9B model looks
+straight at the screen and acts, learning controls from scratch in a real game. That
+"perceive → decide → act" end-to-end route is exactly the step general agents cannot skip.
 
-The first two are engineering problems that money solves. The third is architectural — and it is the real ceiling.
-
----
-
-## 1. The symptom: it has no long-term memory
-
-Within a single run Lumine2 is smart. It looks at the screen, it reasons, it adjusts after it dies.
-
-Close it and reopen, and it is a different agent:
-
-| What it learned last run | What it does next run |
-|---|---|
-| M opens a paid store, not the map | presses M again |
-| a popup closes with the ✕ in its corner | clicks empty space again |
-| that boss is unwinnable — go around it | walks back and dies again |
-
-This is not chance, and it is not because the model is small. It is by design.
+But precisely because it runs end-to-end in a real environment, it hit the three hardest problems on that road early.
 
 ---
 
-## 2. The cause: three structural limits
+## 1. Three things it lacks
 
-**① The context is wiped on every run**
+**① Long-term memory is essentially zero**
 
-The client sends `POST /reset` at startup; the server drops the whole KV cache. It is a trade for VRAM (24 GB has to hold a 128K context), and the price is that experience returns to zero.
+Every launch sends `POST /reset`; the server drops the whole KV cache. The model's context is the last
+**24 seconds of frames plus 15 reasoning rounds** — so the problem is not "a bad memory", it is that
+**there is no memory across runs at all**: what it learned last run is gone at the start of the next.
 
-**② The memory window is tiny to begin with**
+**② Learning stops at the end of a run**
 
-SASH is two-timescale: the last 24 seconds of frames plus the last 15 reasoning rounds. That window cannot hold "why I failed two minutes ago", let alone anything across runs.
+It can try, fail and adjust within a run, but that experience has no outlet: it does not enter the weights,
+and it is not written to disk. The lesson disappears with the run.
 
-**③ Experience never reaches the weights**
+**③ It has no network access**
 
-The model is fixed, trained weights. At inference time the only writable, durable, reproducible carrier is the prompt.
+It does not know what changed in this game version, what a boss's mechanics are, or whether an item is worth
+picking up. A human player looks it up; Lumine2 can only guess from pixels. A great deal of game knowledge
+lives **outside the model's weights**, and it has no channel to reach it.
 
-Put the three together and the conclusion is hard:
+Of the three, the first is the root: **when memory breaks, learning cannot accumulate.**
+
+---
+
+## 2. Why: the architecture decides it
+
+| Limit | Cause | Cost |
+|---|---|---|
+| context wiped every run | 24 GB must hold a 128K context, so it is reclaimed per run | experience returns to zero |
+| a very short memory window | SASH two-timescale: 24 s of frames + 15 rounds | cannot hold "why I failed two minutes ago" |
+| experience never reaches the weights | weights are read-only at inference | no persistence outlet at all |
+| no tools, no network | an end-to-end model with no external tools | cannot read a wiki or patch notes |
+
+The conclusion is hard:
 
 > **To make it better across runs there is no second path besides editing the prompt** — unless you retrain the model.
 
 ---
 
-## 3. The method: turn its own words into a prompt
+## 3. The method: turn the log into a prompt
 
-### The key observation
+One easily missed fact matters: **`/reset` clears the KV cache; it does not clear the JSONL on disk.**
 
-`/reset` clears the KV cache; it does not clear the JSONL. Every step in the log carries a `thought` field — what the model wrote in plain language before acting. It is honest about what it misread:
+Every step in the log carries a `thought` field — what the model wrote in plain language before acting.
+It is honest about what it misread:
 
 | `thought` in the log | Error type |
 |---|---|
@@ -57,56 +62,70 @@ Put the three together and the conclusion is hard:
 | "turn the view toward the objective" | **conceptual** — an isometric game has no view to turn |
 | "I ran into that enemy again" | **strategic** — it cannot win, and went back anyway |
 
-**This is not our guess. It is the agent's own words.** One line points at exactly which rule to fix.
-
-### But the raw log cannot be fed to a model
-
-A run's log is 500 MB — every step carries a base64 frame. It will not fit in a context, and the noise buries the signal.
-
-So it is split into four steps:
+So Lumine2 is wired to DSH:
 
 ```
-run once ──▶ extract ──▶ reconcile ──▶ diagnose & rewrite ──▶ rerun to verify
-             digest       verify           apply                trend
+run once ──▶ JSONL log ──▶ DSH reads it ──▶ reconcile ──▶ diagnose & rewrite ──▶ next run
+                            digest          verify        apply
 ```
 
-| Step | What it does | The point |
-|---|---|---|
-| **extract** `digest` | Pulls stats, the thought chain and stuck signals out of 500 MB | Never reads frames; three stuck signals (no key / repeated action / death loop) |
-| **reconcile** `verify` | Log vs. the live game state | Separates "the model misread" from "the input never arrived" |
-| **diagnose** | A larger model reads thoughts + stats and locates the root cause | The big model coaches, the small model plays |
-| **rewrite** `apply` | Edits only the game section; the contract header stays frozen | Structural protection: the header is re-compared and a mismatch rejects the write |
-| **verify** `trend` | Compares metrics across runs | no-key rate 92% → 51%; a bad edit shows up as numbers |
+**① read** — pull the thought chain, action distribution and stuck signals out of 500 MB of raw log.
+Every step carries a frame; feeding that to a model is neither affordable nor useful, so it is denoised first.
 
-Two supporting pieces: **one-click deploy** (so it runs on native Windows at all) and **state check** (confirm the environment before a run, and feed `verify`).
+**② reconcile** — compare the log against the live game state, so "the environment was not ready"
+(not in the foreground, dropped frames, VRAM hogged) is not mistaken for "the model is dumb".
+This step decides whether to edit the prompt or fix the environment.
+
+**③ rewrite** — DSH edits the game section from the diagnosis; the contract header stays frozen. Effective next run.
 
 ---
 
-## 4. Why it matters
+## 4. What it solves
+
+**① Long-term memory: move memory outside the model**
+
+The 24-second context cannot be changed — VRAM and architecture decide that. But "remembering" does not have
+to happen inside the model: **the prompt is an external long-term memory.** Every rule is a pit someone
+already fell into; once written, it is not lost again.
+
+This is the reason the project exists: if the context is too small to remember anything, remember somewhere else.
+
+**② Learning: from "per-run trial and error" to "accumulation across runs"**
+
+Each run distils into a rule. After ten runs the prompt holds ten runs of lessons instead of ten fresh starts.
+
+**③ Network access: the same channel covers it**
+
+DSH can search. What it finds — patch notes, boss mechanics, item value — can go into the prompt through the
+same `apply`. Lumine2 still cannot search by itself, but it can **read the results of a search**.
+
+---
+
+## 5. Why it matters
 
 **① It can improve without retraining**
-
-Iteration cost drops from "days of training" to "minutes of prompt editing". A 9B model plus continuous prompt iteration compounds.
+Iteration cost drops from "days of training" to "minutes of prompt editing". A 9B model plus continuous
+prompt iteration compounds.
 
 **② Experience is auditable**
-
 Every rule traces back to a specific sentence in a specific run's log. Not a hunch, not tuning by feel.
 
 **③ It is verifiable**
-
 `trend` gives a quantitative before/after. Whether an edit helped is a number, not an impression.
 
 **④ It is not tied to one game**
-
-The loop "structured log → diagnosis → prompt" works for any agent that has both. The game is just the first battlefield.
+The loop needs "structured log + writable prompt", which any agent has. The game is just the first battlefield.
 
 ---
 
-## 5. Boundaries
+## 6. Boundaries
 
 - **No weight changes**, prompt edits only. The coach advises; it does not play. That is also why 24 GB of VRAM is enough.
-- **Only the game section is editable.** The contract header (output format, `<|action_start|>`-style tokens, legal key names) is the training-time contract; touching it can break the model. The tooling protects it structurally, not by discipline.
-- **What the game does not expose is never faked as verified.** Kill and death counts only exist in the log; the reconciliation report says "cannot verify" explicitly.
+- **Only the game section is editable.** The contract header (output format, `<|action_start|>`-style tokens,
+  legal key names) is the training-time contract; touching it can break the model. The tooling protects it
+  structurally, not by discipline.
+- **What the game does not expose is never faked as verified.** Kill and death counts only exist in the log;
+  the reconciliation report says "cannot verify" explicitly.
 - **Unofficial.** Not affiliated with LumineResearch. Automating an online game may violate its terms of service.
 
 ---
