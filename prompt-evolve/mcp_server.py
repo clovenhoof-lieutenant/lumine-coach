@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Lumine2 提示词工具的 MCP 服务器（stdio 传输，纯标准库，零依赖）。
+
+把 prompt-evolve 的能力暴露成 MCP 工具，让 DSH（或任何 MCP 客户端）里的
+大模型智能体直接调用：读日志 -> 自己诊断 -> 安全改提示词。
+
+设计要点：
+- 不调用外部 LLM。诊断交给调用方的智能体（这正是价值所在：它比脚本更懂语义）。
+- 所有写操作默认 dry_run=True；只有显式 dry_run=False 才落盘，且自动备份。
+- 契约头（训练格式）结构性保护：编辑只作用于 `**当前进行的游戏**` 之后。
+
+用法：
+  python mcp_server.py            # 由 MCP 客户端以子进程方式启动
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from evolve import (  # noqa: E402
+    CONTRACT_MARKER,
+    digest,
+    format_digest,
+    apply_patch,
+    lint,
+    load_jsonl,
+    split_boundary,
+)
+
+SERVER_INFO = {"name": "lumine2-prompt", "version": "1.0.0"}
+DEFAULT_PROTOCOL = "2024-11-05"
+
+
+# --------------------------------------------------------------------------- 工具实现
+def tool_digest(args: dict) -> tuple[str, bool]:
+    log_path = args.get("log_path", "")
+    if not log_path:
+        return "缺少参数 log_path", True
+    path = Path(log_path)
+    if not path.is_file():
+        return f"日志不存在: {log_path}", True
+    records = load_jsonl(path)
+    if not records:
+        return f"日志为空或无法解析: {log_path}", True
+    d = digest(records)
+    text = format_digest(d, int(args.get("max_thoughts", 20)))
+    text += f"\n\n## 卡住判定\n- {'卡住（建议立即介入）' if d['stuck'] else '正常'}"
+    return text, False
+
+
+def tool_lint(args: dict) -> tuple[str, bool]:
+    prompt_path = args.get("prompt_path", "")
+    if not prompt_path:
+        return "缺少参数 prompt_path", True
+    path = Path(prompt_path)
+    if not path.is_file():
+        return f"提示词不存在: {prompt_path}", True
+    text = path.read_text(encoding="utf-8-sig")
+    try:
+        header, body = split_boundary(text)
+    except ValueError as exc:
+        return str(exc), True
+    errors, warnings = lint(text)
+    size_kb = len(text.encode("utf-8")) / 1024
+    lines = [
+        f"契约头 {len(header.splitlines())} 行 | 游戏段 {len(body.splitlines())} 行 | {size_kb:.1f}KB",
+        "",
+    ]
+    lines += [f"[ERROR] {e}" for e in errors]
+    lines += [f"[WARN] {w}" for w in warnings]
+    if not errors and not warnings:
+        lines.append("OK: 没有发现问题")
+    return "\n".join(lines), bool(errors)
+
+
+def tool_apply(args: dict) -> tuple[str, bool]:
+    prompt_path = args.get("prompt_path", "")
+    if not prompt_path:
+        return "缺少参数 prompt_path", True
+    path = Path(prompt_path)
+    if not path.is_file():
+        return f"提示词不存在: {prompt_path}", True
+
+    dry_run = bool(args.get("dry_run", True))
+    additions = args.get("additions") or []
+    edits = args.get("edits") or []
+    if not additions and not edits:
+        return "additions 和 edits 都为空，没有改动可应用", True
+
+    original = path.read_text(encoding="utf-8-sig")
+    patch = {"additions": additions, "edits": edits}
+    try:
+        updated, changes = apply_patch(original, patch)
+    except ValueError as exc:
+        return f"应用失败: {exc}", True
+
+    header_before, _ = split_boundary(original)
+    header_after, _ = split_boundary(updated)
+    if header_before != header_after:
+        return "拒绝写入：契约头被改动（这是训练格式，不能改）", True
+
+    errors, warnings = lint(updated)
+    report = [f"{'[dry-run] ' if dry_run else ''}变更:"]
+    report += [f"  {c}" for c in changes]
+    if warnings:
+        report.append("告警:")
+        report += [f"  [WARN] {w}" for w in warnings]
+    if errors:
+        report.append("错误:")
+        report += [f"  [ERROR] {e}" for e in errors]
+        return "\n".join(report) + "\n存在错误，未写入。", True
+
+    if dry_run:
+        return "\n".join(report) + "\n未写入（dry_run=true）。确认后用 dry_run=false 再调用一次。", False
+
+    import shutil
+    import time
+    backup = path.with_suffix(path.suffix + f".bak-{time.strftime('%Y%m%d_%H%M%S')}")
+    shutil.copy2(path, backup)
+    path.write_text(updated, encoding="utf-8")
+    return "\n".join(report) + f"\n已写入 {path}（备份 {backup.name}）。记得重启 Lumine2 客户端让提示词生效。", False
+
+
+def tool_list_logs(args: dict) -> tuple[str, bool]:
+    dir_path = args.get("dir_path", "")
+    if not dir_path:
+        return "缺少参数 dir_path", True
+    root = Path(dir_path)
+    if not root.is_dir():
+        return f"目录不存在: {dir_path}", True
+    files = sorted(root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not files:
+        return f"{dir_path} 下没有 .jsonl 日志", False
+    lines = ["最近的日志（按修改时间倒序）:"]
+    for p in files[:20]:
+        size_mb = p.stat().st_size / 1024 / 1024
+        lines.append(f"- {p.name}  {size_mb:.1f}MB")
+    return "\n".join(lines), False
+
+
+TOOLS = {
+    "lm_digest": {
+        "fn": tool_digest,
+        "description": (
+            "分析一局 Lumine2 执行日志（JSONL），返回：步数统计、空动作比例、"
+            "喝药/点击次数、最长连续无按键（卡住判定）、模型的思考链（thought）。"
+            "思考链会直接暴露模型理解错了什么，是诊断提示词的主要依据。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "log_path": {"type": "string", "description": "日志 JSONL 的绝对路径"},
+                "max_thoughts": {"type": "integer", "description": "最多返回多少条思考，默认 20"},
+            },
+            "required": ["log_path"],
+        },
+    },
+    "lm_lint": {
+        "fn": tool_lint,
+        "description": (
+            "检查一份 Lumine2 游戏提示词：契约头/游戏段行数、体积、"
+            "必备小节是否缺失、同一个按键是否同时出现「必须按」和「不要按」。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt_path": {"type": "string", "description": "提示词 .txt 的绝对路径"},
+            },
+            "required": ["prompt_path"],
+        },
+    },
+    "lm_apply": {
+        "fn": tool_apply,
+        "description": (
+            "把提示词改动安全地写入文件。只能修改 `%s` 之后的内容；"
+            "契约头被改动会被拒绝。默认 dry_run=true（只预览不落盘），"
+            "确认后再用 dry_run=false 落盘（自动备份）。"
+        ) % CONTRACT_MARKER,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt_path": {"type": "string", "description": "提示词 .txt 的绝对路径"},
+                "additions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "要新增的规则（自动插到「行动原则」小节末尾）",
+                },
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old": {"type": "string"},
+                            "new": {"type": "string"},
+                        },
+                        "required": ["old", "new"],
+                    },
+                    "description": "替换改动；old 必须在游戏段里唯一出现",
+                },
+                "dry_run": {"type": "boolean", "description": "true=只预览，默认 true"},
+            },
+            "required": ["prompt_path"],
+        },
+    },
+    "lm_list_logs": {
+        "fn": tool_list_logs,
+        "description": "列出一个目录下最近的 Lumine2 执行日志（.jsonl），用于找到要分析的日志。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir_path": {"type": "string", "description": "日志目录，通常是 client/execution_data"},
+            },
+            "required": ["dir_path"],
+        },
+    },
+}
+
+
+# --------------------------------------------------------------------------- MCP 协议
+def reply(msg_id, result=None, error=None) -> None:
+    payload = {"jsonrpc": "2.0", "id": msg_id}
+    if error is not None:
+        payload["error"] = error
+    else:
+        payload["result"] = result
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg: dict) -> None:
+    method = msg.get("method")
+    msg_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        reply(msg_id, {
+            "protocolVersion": params.get("protocolVersion", DEFAULT_PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": SERVER_INFO,
+        })
+    elif method == "notifications/initialized":
+        return  # 通知，不回
+    elif method == "ping":
+        reply(msg_id, {})
+    elif method == "tools/list":
+        reply(msg_id, {
+            "tools": [
+                {"name": name, "description": spec["description"], "inputSchema": spec["inputSchema"]}
+                for name, spec in TOOLS.items()
+            ]
+        })
+    elif method == "tools/call":
+        name = params.get("name")
+        spec = TOOLS.get(name)
+        if not spec:
+            reply(msg_id, error={"code": -32602, "message": f"未知工具: {name}"})
+            return
+        try:
+            text, is_error = spec["fn"](params.get("arguments") or {})
+        except Exception as exc:  # 工具内部异常不崩服务器
+            reply(msg_id, {"content": [{"type": "text", "text": f"工具执行异常: {exc}"}], "isError": True})
+            return
+        reply(msg_id, {"content": [{"type": "text", "text": text}], "isError": is_error})
+    else:
+        if msg_id is not None:
+            reply(msg_id, error={"code": -32601, "message": f"不支持的方法: {method}"})
+
+
+def main() -> int:
+    sys.stderr.write(f"[lumine2-prompt] MCP server ready: {SERVER_INFO['name']} v{SERVER_INFO['version']}\n")
+    sys.stderr.flush()
+    for line in sys.stdin:
+        line = line.lstrip("\ufeff").strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            sys.stderr.write(f"[lumine2-prompt] 无法解析的输入: {line[:200]}\n")
+            continue
+        try:
+            handle(msg)
+        except Exception as exc:
+            sys.stderr.write(f"[lumine2-prompt] 处理失败: {exc}\n")
+            if isinstance(msg, dict) and msg.get("id") is not None:
+                reply(msg["id"], error={"code": -32603, "message": str(exc)})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

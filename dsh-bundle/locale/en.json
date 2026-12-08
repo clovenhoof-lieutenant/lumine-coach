@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Lumine2 prompt tools",
+    "description": "Read Lumine2 run logs, diagnose agent behaviour, and safely revise game prompts.",
+    "detail": "docs/DETAIL.md"
+  }
+}

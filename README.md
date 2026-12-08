@@ -133,6 +133,45 @@ while true:
 
 ---
 
+## 接到 DSH 使用（可选）
+
+工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 4 个原生工具。
+
+### 安装
+
+```powershell
+cd dsh-bundle
+powershell -ExecutionPolicy Bypass -File .\setup.ps1   # 把 mcp_server.py 的绝对路径写进 patch
+```
+
+然后在 DSH 里安装这个目录，任选其一：
+
+- 让 DSH 执行 `plugin_manager` 的 `install_bundle`，`target` 填 `dsh-bundle` 的绝对路径
+- 或打开 **Plugins → Add plugin**，选这个目录
+
+新开一个会话后会出现 `mcp__lumine2prompt__*` 工具：
+
+| 工具 | 作用 |
+|---|---|
+| `lm_list_logs` | 列出目录下最近的 `*.jsonl` 日志 |
+| `lm_digest` | 分析一局：统计、空动作比例、卡住判定、**模型的思考链** |
+| `lm_lint` | 体检提示词（体积、必备小节、同键矛盾） |
+| `lm_apply` | 安全写入改动（默认 `dry_run: true`，写盘自动备份） |
+
+### 为什么接到 DSH 更好
+
+`propose` 子命令需要单独配一个 LLM API key。接到 DSH 之后，**诊断由 DSH 自己的大模型来做**——它能读到 `lm_digest` 返回的思考链，也懂游戏语义，不再需要第二个模型。
+
+而且整个安全边界不变：`lm_apply` 仍然只改游戏段，契约头碰不到。
+
+### 典型对话
+
+> 列出最近的日志，分析最新一局，告诉我它卡在哪、该改哪条提示词。看完先给我 dry-run 结果。
+
+DSH 会自己串起来：`lm_list_logs` → `lm_digest` → 判断 → `lm_apply(dry_run)` → 你确认后再 `lm_apply(dry_run=false)` → 重启客户端。
+
+---
+
 ## 怎么加一个新游戏的提示词
 
 上游的约定：复制 `client/prompts/games/` 里任意一个已有文件，改掉这两节即可：

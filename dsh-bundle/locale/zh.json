@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Lumine2 提示词工具",
+    "description": "读取 Lumine2 执行日志、诊断智能体行为，并安全修订游戏提示词。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,11 @@
+- insert:
+    - id: lumine2-prompt-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: lumine2prompt
+        transport: stdio
+        command: py
+        args:
+          - '-3'
+          - '__MCP_SERVER_PATH__'
+        failOnStartupError: true
