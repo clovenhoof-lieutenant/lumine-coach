@@ -13,6 +13,31 @@
 
 > 本仓库不包含任何特定游戏的提示词——你需要自己写一份（见文末"怎么加一个新游戏的提示词"），或者用功能③让模型帮你迭代。
 
+## 快速开始
+
+```powershell
+git clone https://github.com/clovenhoof-lieutenant/lumine-coach.git
+cd lumine-coach
+
+# ① 一键部署（约 30~60 分钟）
+cd deploy
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 `
+  -Root "D:\Lumine2" -ModelDir "D:\models\Lumine2"
+
+# ② 装进 DSH，拿到 13 个工具（可选）
+cd ..\dsh-bundle
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+# 然后 DSH → Plugins → Add plugin → 选这个目录
+```
+
+需要单独跑某一步时，`prompt-evolve/` 下的脚本都是普通命令行工具，不依赖 DSH：
+
+```powershell
+python prompt-evolve\game_state.py "YourGame.exe"
+python prompt-evolve\evolve.py digest --log <日志.jsonl>
+python prompt-evolve\evolve.py trend --dir <日志目录> --count 5
+```
+
 ---
 
 ## 功能①：Windows 一键部署
