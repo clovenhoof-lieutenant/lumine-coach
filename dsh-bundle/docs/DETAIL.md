@@ -13,6 +13,8 @@ Connects a local MCP server that exposes four tools for working with Lumine2 gam
 | `lm_server_start` | Start the SASH server in the background; model loading takes one to two minutes |
 | `lm_server_stop` | Find the listener on the port and kill its whole process tree, freeing VRAM |
 | `lm_server_health` | Query `/health` and return status, GPU, context length |
+| `lm_game_state` | Check the game's running state: process, foreground, client area, monitor resolution and DPI scale, free VRAM |
+| `lm_verify` | Reconcile one run log against the live game state: timeline, action execution rate, latency attribution, and an explicit list of what cannot be verified |
 | `lm_log_tail` | Read the last N lines of any log file (deploy or server) |
 
 ## Logs and prompts

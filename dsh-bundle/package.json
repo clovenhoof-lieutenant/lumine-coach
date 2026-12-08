@@ -1,6 +1,6 @@
 {
-  "name": "@local/lumine2-prompt-mcp",
-  "version": "1.0.0",
+  "name": "@local/lumine-coach-mcp",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "exports": {

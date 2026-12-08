@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Lumine2 提示词工具",
-    "description": "读取 Lumine2 执行日志、诊断智能体行为，并安全修订游戏提示词。",
+    "title": "Lumine Coach",
+    "description": "一键部署 Lumine2、体检游戏运行状态，并用大模型读执行日志诊断、安全修订游戏提示词。",
     "detail": "docs/DETAIL.md"
   }
 }

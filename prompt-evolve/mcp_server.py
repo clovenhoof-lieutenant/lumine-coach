@@ -31,8 +31,9 @@ from evolve import (  # noqa: E402
     trend,
 )
 import deploy_ops  # noqa: E402
+import game_state as game_state_mod  # noqa: E402
 
-SERVER_INFO = {"name": "lumine2-prompt", "version": "1.0.0"}
+SERVER_INFO = {"name": "lumine-coach", "version": "1.2.0"}
 DEFAULT_PROTOCOL = "2024-11-05"
 
 
@@ -244,6 +245,46 @@ TOOLS = {
             },
         },
     },
+    "lm_verify": {
+        "fn": lambda a: (game_state_mod.verify(
+            a.get("log_path", ""), a.get("process_name", ""),
+            a.get("config_path", ""), a.get("game", "")), False),
+        "description": (
+            "把一局日志和当前真实游戏状态放在一起对账："
+            "① 时间线（日志是否属于现在这个游戏进程）"
+            "② 动作执行率（executed/interrupted/discarded，判断输入是否真的打进了游戏）"
+            "③ 日志延迟 vs 当前 GPU（判断超时是模型慢还是游戏抢卡）"
+            "④ 画面新鲜度 / 动作超时"
+            "⑤ 明确列出无法验证的部分。用于区分「模型看错了」和「输入根本没进去」。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "log_path": {"type": "string", "description": "一局执行日志的绝对路径"},
+                "process_name": {"type": "string", "description": "游戏 exe 名"},
+                "config_path": {"type": "string", "description": "client/config.json 路径（可代替 process_name）"},
+                "game": {"type": "string", "description": "config 里的游戏键名"},
+            },
+            "required": ["log_path"],
+        },
+    },
+    "lm_game_state": {
+        "fn": lambda a: (game_state_mod.game_state(
+            a.get("process_name", ""), a.get("config_path", ""), a.get("game", "")), False),
+        "description": (
+            "体检游戏运行状态：进程是否在跑、窗口是否在前台（失焦 10 秒客户端会中止）、"
+            "客户区尺寸、屏幕分辨率、DPI 缩放（官方要求 1080p + 100%）、显存余量，"
+            "并给出「能不能直接开跑」的结论。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "process_name": {"type": "string", "description": "游戏 exe 名，如 PathOfExileSteam.exe"},
+                "config_path": {"type": "string", "description": "client/config.json 的路径（可代替 process_name）"},
+                "game": {"type": "string", "description": "config.json 里的游戏键名，配合 config_path 使用"},
+            },
+        },
+    },
     "lm_server_stop": {
         "fn": lambda a: (deploy_ops.server_stop(int(a.get("port", 8000))), False),
         "description": (
@@ -261,8 +302,8 @@ TOOLS = {
         "fn": tool_digest,
         "description": (
             "分析一局 Lumine2 执行日志（JSONL），返回：步数统计、空动作比例、"
-            "喝药/点击次数、最长连续无按键（卡住判定）、模型的思考链（thought）。"
-            "思考链会直接暴露模型理解错了什么，是诊断提示词的主要依据。"
+            "最长连续无按键 / 连续重复动作 / 死亡循环（三类卡住信号）、"
+            "以及模型的思考链（thought）。思考链会直接暴露模型理解错了什么。"
         ),
         "inputSchema": {
             "type": "object",
@@ -405,7 +446,7 @@ def handle(msg: dict) -> None:
 
 
 def main() -> int:
-    sys.stderr.write(f"[lumine2-prompt] MCP server ready: {SERVER_INFO['name']} v{SERVER_INFO['version']}\n")
+    sys.stderr.write(f"[lumine-coach] MCP server ready: {SERVER_INFO['name']} v{SERVER_INFO['version']}\n")
     sys.stderr.flush()
     for line in sys.stdin:
         line = line.lstrip("\ufeff").strip()
