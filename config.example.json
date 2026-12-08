@@ -1,0 +1,9 @@
+{
+  "games": {
+    "my_game_cn": {
+      "instruction": "推进游戏主线剧情",
+      "handoff_release_keys": ["W", "A", "S", "D"],
+      "process_name": "YourGame.exe"
+    }
+  }
+}

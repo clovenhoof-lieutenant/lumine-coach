@@ -1,0 +1,7 @@
+execution_data/
+.venv/
+.venv-windows/
+.install-cache/
+__pycache__/
+*.py[cod]
+*.log

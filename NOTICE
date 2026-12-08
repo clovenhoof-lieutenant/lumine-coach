@@ -1,0 +1,33 @@
+Lumine2 Toolkit
+===============
+
+A community toolkit for the Lumine2 project.
+
+Original project : https://github.com/LumineResearch/Lumine2
+Copyright        : LumineResearch and contributors
+License          : Apache License, Version 2.0 (see LICENSE)
+
+This repository is an independent add-on. It does not contain, and does not
+modify, the upstream Lumine2 source code. Everything here is new work that
+sits beside an existing Lumine2 checkout.
+
+Contents introduced by this repository
+---------------------------------------
+  Added : deploy/install-windows.ps1                     (Windows installer)
+  Added : prompt-evolve/evolve.py                        (prompt evolution tool)
+  Added : config.example.json                            (config snippet)
+  Added : README.md, NOTICE, .gitignore
+
+Relationship to upstream
+------------------------
+- The installer drives the upstream install steps through `uv` and the
+  documented helper scripts (`server/start.ps1`, `client/run.py`). It does not
+  patch upstream files.
+- The prompt tool edits only game prompt files, which upstream documents as
+  user-editable content. It refuses to touch the training prompt contract
+  (the shared header ending at the `**当前进行的游戏**` marker).
+- This repository ships no game-specific prompt. Users are expected to write
+  their own following upstream's documented procedure.
+
+No upstream file is modified. Using this toolkit requires an existing Lumine2
+checkout obtained from its own repository.

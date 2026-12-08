@@ -1,0 +1,184 @@
+# Lumine2 Toolkit
+
+两个针对 [LumineResearch/Lumine2](https://github.com/LumineResearch/Lumine2) 的实用工具，来自一次真实的 Windows 部署与调优实践。
+
+| 功能 | 解决的问题 |
+|---|---|
+| **① Windows 一键部署** | 从零装好服务端+客户端，绕开国内网络的三个坑（PyPI 22KB/s、HF 被墙、pip 版本解析失败） |
+| **② 提示词自进化** | Lumine2 每局 `/reset` 会失忆；本工具读日志 → 诊断 → 安全改提示词，把"人类调参"循环自动化 |
+
+> 本仓库不包含任何特定游戏的提示词——你需要自己写一份（见文末"怎么加一个新游戏的提示词"），或者用功能②让模型帮你迭代。
+
+---
+
+## 功能①：Windows 一键部署
+
+纯原生 Windows，**不需要 WSL2、Visual Studio、CUDA Toolkit**。
+
+```powershell
+cd deploy
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+```
+
+### 它做了什么
+
+1. 环境检查：64 位 Windows、NVIDIA 驱动、磁盘空间（约 30GB）
+2. 安装 uv（没有的话）
+3. **用 ModelScope 下载 18GB 模型**，并校验 4 个分片是否完整（防止 LFS 指针没拉下来）
+4. 建服务端 venv → 装 torch 2.12.0+cu130 → 装 sash 及其余依赖 → **GPU 冒烟测试**
+5. 建客户端 venv → 装客户端
+6. 打印启动命令
+
+### 参数
+
+```powershell
+.\install-windows.ps1 -Root "D:\Lumine2" -ModelDir "D:\models\Lumine2"
+.\install-windows.ps1 -SkipModel            # 模型已下好
+.\install-windows.ps1 -SkipServer -SkipClient
+.\install-windows.ps1 -DryRun               # 只看计划，不执行
+.\install-windows.ps1 -KeepGitHistory       # 保留模型目录的 .git（默认删除，省约 18GB）
+.\install-windows.ps1 -PyPiMirror "https://mirrors.aliyun.com/pypi/simple"
+```
+
+### 为什么需要这个脚本（实测踩过的坑）
+
+| 坑 | 现象 | 脚本里的处理 |
+|---|---|---|
+| 官方 PyPI | 大包下载只有 **22 KB/s**，卡死 | 全部走清华 TUNA 镜像（实测 **4.77 MB/s**） |
+| huggingface.co | 直连超时（000），被墙 | 改用 **ModelScope** 克隆 |
+| hf-mirror.com | 持续 **429** 限流 | 同上 |
+| `pip install -e .` | 清华源下 build isolation 解析 setuptools 失败（`from versions: none`） | 用 **uv** 而不是 pip |
+| ModelScope 克隆中断 | 留下损坏的 `.git` | 校验模型完整性；默认删除 `.git` |
+| 第一次启动慢 | 编译 SM120 内核 45~70 秒 | 缓存重定向复用 `.install-cache` |
+
+> 幂等：已经装好的步骤自动跳过，可以随时重跑中断的安装。
+
+---
+
+## 功能②：提示词自进化
+
+### 为什么需要它
+
+Lumine2 的记忆是**局内**的（约 24 秒画面 + 15 轮思考），而且**每次启动都会 `POST /reset` 清空 KV**。所以：
+
+- 模型这一局学会了"M 键是付费商城"，**下一局就忘光**；
+- 同一个错误（按错键、卡在弹窗、站着不动）会**每局重犯**。
+
+但它有一个极强的信号源：**`thought` 字段直接说出了它理解错了什么**。
+
+| 日志里的思考 | 暴露的错误 |
+|---|---|
+| "按 M 打开世界地图" | **事实错误**（M 是商城） |
+| "点击空白处关闭提示框" | **方法错误**（该点 ✕ 或按 Esc） |
+| "把视角移向任务方向" | **概念错误**（俯视角没有视角） |
+
+本工具把这个信号变成可自动化的循环：
+
+```
+LM client ──JSONL──▶ digest ──▶ 大模型诊断 ──▶ patch.json ──▶ lint ──▶ apply
+```
+
+### 用法
+
+```powershell
+# 1) 分析一局日志（统计 + 思考链 + 卡住判定）
+python evolve.py digest --log ..\client\execution_data\run1.jsonl
+
+# 给 supervisor 用：卡住时返回退出码 2
+python evolve.py digest --log xxx.jsonl --stuck-exit --out digest.md
+
+# 2) 让大模型产出最小改动（OpenAI 兼容接口）
+$env:LLM_API_URL="https://api.deepseek.com/v1/chat/completions"
+$env:LLM_API_KEY="sk-..."
+$env:LLM_MODEL="deepseek-chat"
+python evolve.py propose --log xxx.jsonl --prompt my_game_cn.txt --out patch.json
+
+# 3) 先干跑看一眼
+python evolve.py apply --prompt my_game_cn.txt --patch patch.json --dry-run
+
+# 4) 真正写入（自动备份 .bak-时间戳）
+python evolve.py apply --prompt my_game_cn.txt --patch patch.json
+
+# 体检
+python evolve.py lint --prompt my_game_cn.txt
+```
+
+### 安全设计（重要）
+
+Lumine2 的提示词 = **契约头（训练格式）+ 游戏段（人写的内容）**，分界线是 `**当前进行的游戏**`。
+
+| 区域 | 能否改 | 工具怎么保证 |
+|---|---|---|
+| 契约头（输出格式、合法按键名、按键约束） | ❌ 绝对不能 | `apply` 只在分界线之后编辑；写完还会再比对一次头部，不一致直接拒绝 |
+| 游戏段 | ✅ 自由 | 新增规则插入到 `**行动原则**` 末尾；`edits` 要求原文片段唯一 |
+
+`lint` 检查：
+
+- **errors**（阻塞）：缺分界线、缺必备小节、体积超过上限 1.5 倍
+- **warnings**（提示）：体积偏大、同一个键同时出现"必须按"和"不要按"（需人工确认，默认不阻塞，`--strict` 才阻塞）
+
+### 卡住判定
+
+最长连续"没有任何按键"的步数 ≥ 45 就判定卡住（实测：模型曾在一个弹窗提示上耗了 **340 步**反复点同一处）。
+
+可以配一个 supervisor 循环：
+
+```
+while true:
+    run client
+    if digest --stuck-exit 返回 2:
+        改提示词（propose + apply）
+    重启 client
+```
+
+---
+
+## 怎么加一个新游戏的提示词
+
+上游的约定：复制 `client/prompts/games/` 里任意一个已有文件，改掉这两节即可：
+
+```
+**当前进行的游戏**
+<游戏名>
+
+**当前游戏的基础按键介绍**
+<键位表：哪个键干什么>
+```
+
+要点：
+
+- **分界线以上（契约头）一个字都不要改**——那是训练时的输出格式契约，改了模型可能直接崩
+- 语言跟游戏内 UI 语言一致；文件名以 `_en` 结尾会自动配对英文模式模板，其他按中文处理
+- 只写"手册页"（键位 + 基础机制），不要写长篇攻略——实测规则越多，模型遵守得越少
+- 写完先用 `evolve.py lint` 体检，再跑一局用 `evolve.py digest` 看哪里不对
+
+`config.example.json` 里给了对应的 config 条目模板（`process_name` 填任务管理器里的实际 exe 名）。
+
+---
+
+## 实测环境
+
+| 项目 | 值 |
+|---|---|
+| GPU | RTX 5090 D v2（24 GB，SM120） |
+| 系统 | Windows 11，原生 Windows 部署 |
+| 游戏设置 | 1920×1080，显示缩放 100% |
+| 推理延迟 | 206~316 ms/步（思考步 1.0~1.4 s） |
+| 显存占用 | 约 14 GB |
+
+## 已知限制
+
+- 模型在不确定时倾向**原地不动**（实测 50~90% 的空动作），提示词只能部分缓解
+- **局内**记忆改不了（24 秒画面 / 15 轮思考），本工具只能做**跨局**学习
+- 提示词有体积上限，规则堆太多会互相稀释，需要定期蒸馏
+- 客户端是系统级键鼠：游戏失去焦点 10 秒会中止
+
+## 免责声明
+
+非官方项目，与 LumineResearch 无关。在线游戏自动化可能违反游戏服务条款，**使用风险自负**。
+
+## 许可证
+
+基于 [LumineResearch/Lumine2](https://github.com/LumineResearch/Lumine2)，Apache License 2.0（见 `LICENSE`）。
+
+本仓库为独立工具集，不包含也不修改上游源代码；改动说明见 `NOTICE`。
