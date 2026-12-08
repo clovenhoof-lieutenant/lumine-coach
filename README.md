@@ -165,7 +165,7 @@ if ($LASTEXITCODE -eq 2) {
 
 ## 接到 DSH 使用（可选）
 
-工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 5 个原生工具。
+工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 11 个原生工具（部署 + 运行 + 日志 + 提示词）。
 
 ### 安装
 
@@ -181,9 +181,22 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1   # 把 mcp_server.py 的�
 
 新开一个会话后会出现 `mcp__lumine2prompt__*` 工具：
 
+**部署与运行**
+
 | 工具 | 作用 |
 |---|---|
-| `lm_list_logs` | 列出目录下最近的 `*.jsonl` 日志 |
+| `lm_deploy_plan` | 部署预检（只读，几秒）：系统 / 驱动 / 磁盘 / uv + 6 步计划 |
+| `lm_deploy` | 后台跑一键部署，立即返回 PID + 日志路径（不阻塞） |
+| `lm_server_start` | 后台启动服务端，模型加载约 1~2 分钟 |
+| `lm_server_stop` | 按端口整棵进程树杀掉，**释放显存** |
+| `lm_server_health` | 查 `/health`，返回 status / GPU / 上下文长度 |
+| `lm_log_tail` | 读任意日志的最后 N 行（部署日志、服务端日志） |
+
+**日志与提示词**
+
+| 工具 | 作用 |
+|---|---|
+| `lm_list_logs` | 列出目录下最近的 `*.jsonl` 执行日志 |
 | `lm_digest` | 分析一局：统计、空动作比例、重复动作、死亡循环、**模型的思考链** |
 | `lm_trend` | 对比多局：指标表 + 最旧→最新变化，**验证提示词改动是否有效** |
 | `lm_lint` | 体检提示词（体积、必备小节、同键矛盾） |

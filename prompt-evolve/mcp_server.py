@@ -30,6 +30,7 @@ from evolve import (  # noqa: E402
     split_boundary,
     trend,
 )
+import deploy_ops  # noqa: E402
 
 SERVER_INFO = {"name": "lumine2-prompt", "version": "1.0.0"}
 DEFAULT_PROTOCOL = "2024-11-05"
@@ -160,6 +161,102 @@ def tool_list_logs(args: dict) -> tuple[str, bool]:
 
 
 TOOLS = {
+    "lm_deploy_plan": {
+        "fn": lambda a: (deploy_ops.deploy_plan(a.get("root", ""), a.get("model_dir", "")), False),
+        "description": (
+            "部署预检（只读，几秒）：检查 64 位 Windows、NVIDIA 驱动、磁盘空间、uv，"
+            "并列出将执行的 6 个步骤。不安装任何东西。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "description": "Lumine2 仓库根目录（含 client/ server/）"},
+                "model_dir": {"type": "string", "description": "模型存放目录，如 C:/models/Lumine2"},
+            },
+            "required": ["root", "model_dir"],
+        },
+    },
+    "lm_deploy": {
+        "fn": lambda a: (deploy_ops.deploy(
+            a.get("root", ""), a.get("model_dir", ""),
+            skip_model=bool(a.get("skip_model")), skip_server=bool(a.get("skip_server")),
+            skip_client=bool(a.get("skip_client")), keep_git=bool(a.get("keep_git")),
+        )[0], False),
+        "description": (
+            "一键部署（后台分离运行）：装 uv -> ModelScope 下模型 -> 装服务端(torch cu130 + SM120 内核)"
+            " -> GPU 冒烟 -> 装客户端。立即返回 PID 和日志路径，用 lm_log_tail 轮询。"
+            "全量约 30~60 分钟。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "description": "Lumine2 仓库根目录"},
+                "model_dir": {"type": "string", "description": "模型存放目录"},
+                "skip_model": {"type": "boolean", "description": "跳过模型下载（已下好的话）"},
+                "skip_server": {"type": "boolean"},
+                "skip_client": {"type": "boolean"},
+                "keep_git": {"type": "boolean", "description": "保留模型目录的 .git（默认删除省 18GB）"},
+            },
+            "required": ["root", "model_dir"],
+        },
+    },
+    "lm_log_tail": {
+        "fn": lambda a: (deploy_ops.tail_log(a.get("path", ""), int(a.get("lines", 40))), False),
+        "description": "读取任意日志文件的最后 N 行（部署日志、服务端日志都能看）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "日志文件的绝对路径"},
+                "lines": {"type": "integer", "description": "最后多少行，默认 40"},
+            },
+            "required": ["path"],
+        },
+    },
+    "lm_server_start": {
+        "fn": lambda a: (deploy_ops.server_start(
+            a.get("root", ""), a.get("model_path", ""),
+            int(a.get("port", 8000)), a.get("host", "127.0.0.1"),
+            int(a.get("idle_reset", 3600)),
+        )[0], False),
+        "description": (
+            "后台启动 SASH 服务端（分离进程，不阻塞）。返回 PID 和日志路径；"
+            "模型加载约 1~2 分钟，用 lm_server_health 轮询就绪。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "description": "Lumine2 仓库根目录"},
+                "model_path": {"type": "string", "description": "模型目录（含 config.json）"},
+                "port": {"type": "integer", "description": "端口，默认 8000"},
+                "host": {"type": "string", "description": "监听地址，默认 127.0.0.1"},
+                "idle_reset": {"type": "integer", "description": "空闲多少秒清空上下文，默认 3600"},
+            },
+            "required": ["root", "model_path"],
+        },
+    },
+    "lm_server_health": {
+        "fn": lambda a: (deploy_ops.server_health(a.get("url", "http://127.0.0.1:8000")), False),
+        "description": "查询服务端 /health，返回 status、GPU、上下文长度等关键字段。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "服务根地址，默认 http://127.0.0.1:8000"},
+            },
+        },
+    },
+    "lm_server_stop": {
+        "fn": lambda a: (deploy_ops.server_stop(int(a.get("port", 8000))), False),
+        "description": (
+            "按端口找到服务端监听进程并整棵进程树杀掉，释放显存。"
+            "客户端停止不等于服务端停止——需要显存时调这个。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "port": {"type": "integer", "description": "服务端端口，默认 8000"},
+            },
+        },
+    },
     "lm_digest": {
         "fn": tool_digest,
         "description": (

@@ -4,6 +4,19 @@ Connects a local MCP server that exposes four tools for working with Lumine2 gam
 
 ## Tools
 
+## Deploy and run
+
+| Tool | What it does |
+|---|---|
+| `lm_deploy_plan` | Read-only preflight: 64-bit Windows, NVIDIA driver, free disk, `uv`, then the six-step plan |
+| `lm_deploy` | Start the one-click installer as a background process and return a PID plus a log path |
+| `lm_server_start` | Start the SASH server in the background; model loading takes one to two minutes |
+| `lm_server_stop` | Find the listener on the port and kill its whole process tree, freeing VRAM |
+| `lm_server_health` | Query `/health` and return status, GPU, context length |
+| `lm_log_tail` | Read the last N lines of any log file (deploy or server) |
+
+## Logs and prompts
+
 | Tool | What it does |
 |---|---|
 | `lm_list_logs` | List recent `*.jsonl` run logs in a directory, newest first |
