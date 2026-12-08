@@ -1,5 +1,7 @@
 # Lumine Coach
 
+**简体中文** | [English](README.en.md)
+
 一个 9B 的游戏智能体在 Windows 上会碰到三件事：**装不起来、看不出环境有没有就绪、记不住教训。**
 
 前两件是工程问题，花钱能解决；第三件是架构问题——而它才是真正的天花板。
@@ -376,7 +378,7 @@ if ($LASTEXITCODE -eq 2) {
 
 ## 接到 DSH 使用（可选）
 
-工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 11 个原生工具（部署 + 运行 + 日志 + 提示词）。
+工具本身是普通 CLI，任何 shell 都能调。想要更顺手的集成：把 `prompt-evolve` 包成一个 **MCP 服务器**，DSH 就会得到 13 个原生工具（部署 + 运行 + 日志 + 提示词）。
 
 ### 安装
 
@@ -390,7 +392,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1   # 把 mcp_server.py 的�
 - 让 DSH 执行 `plugin_manager` 的 `install_bundle`，`target` 填 `dsh-bundle` 的绝对路径
 - 或打开 **Plugins → Add plugin**，选这个目录
 
-新开一个会话后会出现 `mcp__lumine2prompt__*` 工具：
+新开一个会话后会出现 `mcp__luminecoach__*` 工具：
 
 **部署与运行**
 

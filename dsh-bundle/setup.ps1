@@ -39,7 +39,7 @@ Write-Host @"
 1) 在 DSH 里安装这个目录（任选一种）：
    - 让 DSH 执行：plugin_manager install_bundle，target = "$here"
    - 或打开 DSH 的 Plugins → Add plugin → 选这个目录
-2) 新开一个会话，确认出现 mcp__lumine2prompt__* 工具
+2) 新开一个会话，确认出现 mcp__luminecoach__* 工具
 3) 试第一句：
    "列出 C:\Users\<你>\Lumine2\client\execution_data 下最近的日志，
     分析最新一局，告诉我它卡在哪、该改哪条提示词。"

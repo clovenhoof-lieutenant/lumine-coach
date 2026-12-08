@@ -2,7 +2,7 @@
     - id: lumine2-prompt-mcp
       name: '@deepseek-ai/dsh-mcp-client'
       config:
-        serverName: lumine2prompt
+        serverName: luminecoach
         transport: stdio
         command: py
         args:
